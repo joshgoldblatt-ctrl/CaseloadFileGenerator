@@ -1,12 +1,53 @@
 <!--
 ================================================================================
   App:          LaGuardia Navigate Caseload Generator
-  Version:      4.5
-  Released:     December 8, 2026
+  Version:      4.6
+  Released:     December 14, 2026
   Developed by: Josh Goldblatt using Claude
 ================================================================================
   CHANGELOG (most recent first)
 --------------------------------------------------------------------------------
+  v4.6  2026-12-14
+    - New optional upload, "IR roster export (Navigate)", in the Required
+      file section. Why: a general Navigate enrollment export drops students
+      who are no longer enrolled, including students who started the term
+      and then fully withdrew, but those students are still on the official
+      IR roster and belong in the advising-metrics population. A Navigate
+      export run on the IR roster list keeps them (Enrolled = No).
+      runProcessing() now merges the two exports before any other step:
+      every row of the enrollment file is kept as is, and rows of the IR
+      roster export whose Student ID is not in the enrollment file are
+      appended (mergeIrExportRows(); columns are matched by header name, so
+      column order may differ; header row found with findMainHeaderRowIndex()).
+      When a student is in both files the enrollment file's values are used.
+      Appended students go through the same processing as everyone else
+      (offices, advisors, departments, Admit Type, categories).
+    - New output column "Source", exported right after "File Date":
+      "Both" (in both exports), "Enrollment only", or "IR only". When no IR
+      roster export is uploaded every row is "Enrollment only". The counts
+      are shown under Results. Kept in appState.sourceCounts.
+    - The existing "IR student list file" box (the official IR list with
+      EMPLID and Admission Type) is unchanged and still separate: it
+      supplies Admit Type and decides IR membership for the IR + Advised
+      export. Its label now says "(official IR list with Admit Type)" so the
+      two IR boxes are not confused.
+    - IR + Advised export: Paramedic no longer counts as a professional
+      advisor assignment. isIrOrAdvised() now drops any Professional Advisor
+      entry whose Advising Office at the same position is "Paramedic" (and
+      still drops the Health Sciences placeholder). A student who is not on
+      the IR list and whose only advisor is the Paramedic advisor is no
+      longer exported by that button; a student who also has another
+      professional advisor still is. Download CSV is unaffected.
+    - The pre-processing clinical count in the confirm dialog now includes
+      students added from the IR roster export.
+    - Admit type tab: new "Overall" block above the Degree and Non-degree
+      tables. It adds the two groups together: one row per admit type, an
+      "IR total" row, a "Not on IR list" row and the caseload total, so the
+      IR count can be read without adding the two tables by hand. Above it
+      a check line compares the number of students in the IR list file
+      (appState.irStudentIds) with the number matched in the caseload and
+      lists the IDs of any IR-list students missing from the caseload.
+      Display only; the CSV is unchanged.
   v4.5  2026-12-08
     - Layout: the Semester selection panel moved up to sit directly below
       the Required file box, above Optional lookup files (it used to sit
@@ -752,7 +793,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Navigate Caseload File Generator v4.5</title>
+    <title>Navigate Caseload File Generator v4.6</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js">
 </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -942,8 +983,8 @@ th{font-weight:600;color:var(--muted)}
                     <p class="subtitle">Turns a Navigate enrollment export into an enriched caseload file: advising offices, professional advisors, staff IDs, faculty mentors, academic departments, and the categories you choose, with a dashboard for QA.</p>
                 </div>
                 <div class="meta-box">
-                    <b>Version:</b><span>4.5</span>
-                    <b>Released:</b><span>December 8, 2026</span>
+                    <b>Version:</b><span>4.6</span>
+                    <b>Released:</b><span>December 14, 2026</span>
                     <b>Developed by:</b><span>Josh Goldblatt using Claude</span>
                 </div>
             </div>
@@ -956,6 +997,19 @@ th{font-weight:600;color:var(--muted)}
                 <span id="changelogArrow" style="font-size:12px; transition:transform 0.25s ease;">▼</span>
             </button>
             <div id="changelogBody" class="clog-body">
+
+                <div style="margin-top:16px; padding-bottom:14px; border-bottom:1px solid var(--line);">
+                    <div style="display:flex; align-items:baseline; gap:10px; margin-bottom:6px;">
+                        <span style="font-weight:600; font-size:14px; color:var(--ink);">v4.6</span>
+                        <span style="font-size:12px; color:var(--faint);">December 14, 2026</span>
+                    </div>
+                    <ul style="margin:4px 0 0 0; padding-left:20px;">
+                        <li style="font-size:13px; color:var(--muted); line-height:1.6;"><strong>IR roster export:</strong> a new optional box takes a second Navigate export run on the IR roster list. The app keeps every student in the enrollment file and adds IR roster students who are missing from it, such as students who fully withdrew. Students in both files keep the enrollment file's values.</li>
+                        <li style="font-size:13px; color:var(--muted); line-height:1.6;"><strong>Source column:</strong> the CSV has a new <code>Source</code> column after <code>File Date</code> with the values Both, Enrollment only or IR only. The counts appear under Results.</li>
+                        <li style="font-size:13px; color:var(--muted); line-height:1.6;"><strong>IR + Advised export:</strong> Paramedic no longer counts as a professional advisor assignment, so students who are not on the IR list and are assigned only to the Paramedic advisor are left out.</li>
+                        <li style="font-size:13px; color:var(--muted); line-height:1.6;"><strong>Admit type overall counts:</strong> the Admit type tab opens with an Overall block that totals each admit type across degree and non-degree students, shows the IR total, and checks that every student in the IR list file was matched in the caseload.</li>
+                    </ul>
+                </div>
 
                 <div style="margin-top:16px; padding-bottom:14px; border-bottom:1px solid var(--line);">
                     <div style="display:flex; align-items:baseline; gap:10px; margin-bottom:6px;">
@@ -1450,6 +1504,16 @@ th{font-weight:600;color:var(--muted)}
                 <input type="file" id="mainFile" accept=".csv">
                 <div class="file-item" id="mainFileStatus"></div>
             </div>
+            <div class="file-input-wrapper">
+                <label for="irExportFile">IR roster export (Navigate): <span class="badge" style="margin-left:6px;vertical-align:middle">Optional</span></label>
+                <div class="help-text">
+                    <strong>What it is:</strong> the same Navigate export as the main file, run on the IR roster student list. It keeps students who have withdrawn, which the enrollment export drops.<br>
+                    <strong>How it is used:</strong> every student in the main file is kept, and IR roster students missing from the main file are added. Students in both files keep the main file's values. A <code>Source</code> column records Both, Enrollment only or IR only.<br>
+                    <strong>Must contain:</strong> the same columns as the main file
+                </div>
+                <input type="file" id="irExportFile" accept=".csv">
+                <div class="file-item" id="irExportFileStatus"></div>
+            </div>
         </div>
         
         <!-- Semester Picker -->
@@ -1540,7 +1604,7 @@ th{font-weight:600;color:var(--muted)}
             
             <div class="file-input-wrapper">
                 <label for="irFile">
-                    <span style="font-size: 18px; vertical-align: middle;"></span> IR student list file
+                    <span style="font-size: 18px; vertical-align: middle;"></span> IR student list file (official IR list with Admit Type)
                 </label>
                 <div class="help-text">
                     <strong>Required columns:</strong><br>
@@ -1794,7 +1858,7 @@ function toAdvisingOfficeFromRole(roleLabel) {
 
         // GLOBAL STATE
         const appState = {
-            data: { main: null, advisor: null, faculty: null, peer: null },
+            data: { main: null, irExport: null, advisor: null, faculty: null, peer: null },
             processedData: null,
             analytics: null,  // Store analytics for recalculation
             selectedAdvisors: new Set()  // Track which advisors are selected
@@ -2546,7 +2610,7 @@ function toAdvisingOfficeFromRole(roleLabel) {
                 
                 const loadedFiles = Object.entries(appState.data)
                     .filter(([_, data]) => data)
-                    .map(([type, _]) => `${type} file`);
+                    .map(([type, _]) => type === 'irExport' ? 'IR roster export' : type === 'ir' ? 'IR student list' : `${type} file`);
                 utils.showStatus(loadedFiles.join(', ') + ' loaded. Ready to process!', 'success');
             } else {
                 processBtn.disabled = true;
@@ -2575,6 +2639,43 @@ function toAdvisingOfficeFromRole(roleLabel) {
             return -1;
         }
 
+        // v4.6: merge the optional IR roster export (a second Navigate export, run on
+        // the IR roster list) into the main enrollment export. Every main row is
+        // kept untouched; IR-export rows whose Student ID is not in the main file
+        // are appended, re-ordered to the main file's columns by header name.
+        // Returns { rows, mainIds, irIds, added, error }. rows excludes the header.
+        function mergeIrExportRows(mainHeaders, mainRows) {
+            const norm = h => (h ?? '').toString().trim().toLowerCase().replace(/^categories$/, 'category');
+            const mh = mainHeaders.map(norm);
+            const idIdx = mh.indexOf('student id');
+            const idOf = (row, i) => (Array.isArray(row) ? (row[i] ?? '') : '').toString().trim();
+            const mainIds = new Set();
+            mainRows.forEach(r => { const id = idOf(r, idIdx); if (id) mainIds.add(id); });
+            const out = { rows: mainRows, mainIds, irIds: new Set(), added: 0, error: null };
+            const irData = appState.data.irExport;
+            if (!irData) return out;
+            const hi = findMainHeaderRowIndex(irData);
+            if (hi === -1) {
+                out.error = 'IR roster export not merged: could not find a header row containing Student ID, Assigned Staff, and Category within its first 10 rows.';
+                return out;
+            }
+            const ih = irData[hi].map(norm);
+            const irIdIdx = ih.indexOf('student id');
+            const colMap = mh.map(h => ih.indexOf(h));   // main column -> IR-export column (-1 if absent)
+            const extra = [];
+            for (let i = hi + 1; i < irData.length; i++) {
+                const row = irData[i];
+                const id = idOf(row, irIdIdx);
+                if (!id || out.irIds.has(id)) continue;
+                out.irIds.add(id);
+                if (mainIds.has(id)) continue;           // in both: the enrollment row wins
+                extra.push(colMap.map(j => (j === -1 ? '' : (row[j] ?? ''))));
+            }
+            out.added = extra.length;
+            out.rows = mainRows.concat(extra);
+            return out;
+        }
+
         // Pre-scan the raw main file for the clinical Category entry so the
         // confirmation can show a real count BEFORE anything is written.
         function prescanClinical(clinicalEntry) {
@@ -2582,7 +2683,8 @@ function toAdvisingOfficeFromRole(roleLabel) {
             if (!clinicalEntry || !mainData) return null;
             const hi = findMainHeaderRowIndex(mainData);
             if (hi === -1 || mainData.length < hi + 2) return null;
-            const body = mainData.slice(hi);
+            let body = mainData.slice(hi);
+            body = [body[0]].concat(mergeIrExportRows(body[0], body.slice(1)).rows); // v4.6: include IR-only students
             const headers = body[0].map(h => (h || '').toString().trim().toLowerCase());
             let ci = headers.indexOf('category');
             if (ci === -1) ci = headers.indexOf('categories');
@@ -2713,6 +2815,10 @@ function toAdvisingOfficeFromRole(roleLabel) {
                     });
 
                     data = data.slice(1);
+
+                    // v4.6: add IR roster students missing from the enrollment export
+                    const irMerge = mergeIrExportRows(headers, data);
+                    data = irMerge.rows;
                     
                     const requiredColumns = [CONSTANTS.COLUMNS.STUDENT_ID, CONSTANTS.COLUMNS.ASSIGNED_STAFF, CONSTANTS.COLUMNS.CATEGORY];
                     // v3.9.23: check the normalized names so 'Categories' (aliased to 'Category') passes
@@ -2864,6 +2970,19 @@ function toAdvisingOfficeFromRole(roleLabel) {
                         record['File Date'] = fileDateValue;
                         return record;
                     });
+
+                    // v4.6: Source = which Navigate export(s) the student came from
+                    const sourceCounts = { 'Both': 0, 'Enrollment only': 0, 'IR only': 0 };
+                    records.forEach(record => {
+                        const sid = (record[CONSTANTS.COLUMNS.STUDENT_ID] ?? '').toString().trim();
+                        const inMain = irMerge.mainIds.has(sid), inIr = irMerge.irIds.has(sid);
+                        const src = inMain ? (inIr ? 'Both' : 'Enrollment only') : 'IR only';
+                        record['Source'] = src;
+                        sourceCounts[src]++;
+                    });
+                    appState.sourceCounts = sourceCounts;
+                    appState.irExportApplied = !!appState.data.irExport && !irMerge.error;
+                    appState.irExportError = irMerge.error;
                     appState.fileDate = fileDateValue;
 
                     appState.processedData = records;
@@ -4100,7 +4219,9 @@ analytics.advising = {
                 document.getElementById('resultsArea').innerHTML = `
                     <div class="results-panel">
                         <div class="sec-label">Results</div>
-                        <p class="note" style="margin:-6px 0 16px">Processed ${data.length.toLocaleString()} records.</p>
+                        <p class="note" style="margin:-6px 0 16px">Processed ${data.length.toLocaleString()} records.${appState.irExportApplied && appState.sourceCounts
+                            ? ` Source: <strong>${appState.sourceCounts['Both'].toLocaleString()}</strong> in both exports, <strong>${appState.sourceCounts['Enrollment only'].toLocaleString()}</strong> enrollment only, <strong>${appState.sourceCounts['IR only'].toLocaleString()}</strong> IR only (added from the IR roster export).`
+                            : (appState.irExportError ? ` <span style="color:var(--warn)">${appState.irExportError}</span>` : ' No IR roster export was uploaded, so every student has Source "Enrollment only".')}</p>
                         ${dashboardHTML}
                         <div class="sec-label">Export</div>
                         <div class="panel">
@@ -4108,7 +4229,7 @@ analytics.advising = {
                             <button id="copyBtn" class="btn-lg" onclick="exportProcessedData()">Download CSV</button>
                             <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line);">
                                 <p class="note" style="margin:0 0 10px">${appState.irApplied
-                                    ? `IR + Advised: every student on the IR student list, plus any student with a named Professional Advisor (the Health Sciences placeholder does not count). Same columns as above. <strong>${countIrAdvised().toLocaleString()}</strong> of ${data.length.toLocaleString()} students qualify.`
+                                    ? `IR + Advised: every student on the IR student list, plus any student with a named Professional Advisor (the Health Sciences placeholder and the Paramedic advisor do not count). Same columns as above. <strong>${countIrAdvised().toLocaleString()}</strong> of ${data.length.toLocaleString()} students qualify.`
                                     : 'IR + Advised export needs the IR student list. Upload it and process again to enable this button.'}</p>
                                 <button id="irAdvisedBtn" class="btn-lg secondary" onclick="exportProcessedData('irAdvised')" ${appState.irApplied ? '' : 'disabled'}>Download IR + Advised CSV</button>
                             </div>
@@ -5239,6 +5360,37 @@ function generatePeerDashboard(analytics, totalRecords) {
                 return thtml;
             }
             
+            // v4.6: Overall block (degree + non-degree together) and IR list check
+            {
+                const cell = 'border: 1px solid var(--line); padding: 8px;';
+                const overall = {};
+                [degreeStudents, nonDegreeStudents].forEach(g => Object.entries(g).forEach(([t, c]) => { overall[t] = (overall[t] || 0) + c; }));
+                const notOnList = overall['Not Found'] || 0;
+                const irTypes = Object.keys(overall).filter(t => t !== 'Not Found')
+                    .sort((a, b) => { const o = ['Freshmen', 'New Transfer', 'Continuing', 'Readmit']; const ai = o.indexOf(a), bi = o.indexOf(b);
+                        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi) || a.localeCompare(b); });
+                const irTotal = irTypes.reduce((n, t) => n + overall[t], 0);
+                const pctOf = (n, d) => d > 0 ? ((n / d) * 100).toFixed(1) + '%' : '0.0%';
+                let o = `<h5 id="admitOverallHeading" style="color: var(--ink); margin: 20px 0 10px; padding: 10px; background-color: var(--wash); border-left: 4px solid var(--ink);">Overall (all students on the IR list)</h5>`;
+                if (appState.irApplied) {
+                    const listIds = appState.irStudentIds || new Set();
+                    const caseIds = new Set((appState.processedData || []).map(r => (r[CONSTANTS.COLUMNS.STUDENT_ID] ?? '').toString().trim()));
+                    const missing = [...listIds].filter(id => !caseIds.has(id)).sort();
+                    const ok = missing.length === 0;
+                    o += `<p id="irListCheck" class="note" style="margin:0 0 10px; color:${ok ? 'var(--ok)' : 'var(--warn)'};">${ok ? '✓' : '⚠︎'} IR list file: <strong>${listIds.size.toLocaleString()}</strong> students. Matched in caseload: <strong>${(listIds.size - missing.length).toLocaleString()}</strong>. Missing: <strong>${missing.length.toLocaleString()}</strong>.${ok ? '' : ` IDs on the IR list but NOT in the caseload: ${missing.join(', ')}`}</p>`;
+                }
+                o += '<table id="admitOverallTable" style="width: 100%; border-collapse: collapse; margin-bottom: 20px;"><thead><tr style="background-color: var(--wash);">';
+                o += `<th style="${cell} padding: 10px; text-align: left;">Admit Type</th><th style="${cell} padding: 10px; text-align: right;">Count</th><th style="${cell} padding: 10px; text-align: right;">% of IR total</th></tr></thead><tbody>`;
+                irTypes.forEach((t, i) => {
+                    o += `<tr style="${i % 2 === 0 ? 'background-color: var(--wash);' : ''}"><td style="${cell}">${t}</td><td style="${cell} text-align: right;">${overall[t].toLocaleString()}</td><td style="${cell} text-align: right;">${pctOf(overall[t], irTotal)}</td></tr>`;
+                });
+                o += `<tr style="background-color: var(--wash); font-weight:600;"><td style="${cell}">IR total</td><td style="${cell} text-align: right;">${irTotal.toLocaleString()}</td><td style="${cell} text-align: right;">100.0%</td></tr>`;
+                o += `<tr><td style="${cell}">Not on IR list</td><td style="${cell} text-align: right;">${notOnList.toLocaleString()}</td><td style="${cell} text-align: right; color:var(--faint);">n/a</td></tr>`;
+                o += `<tr style="background-color: var(--wash); font-weight:600;"><td style="${cell}">All students in caseload</td><td style="${cell} text-align: right;">${totalStudents.toLocaleString()}</td><td style="${cell}"></td></tr>`;
+                o += '</tbody></table>';
+                html += o;
+            }
+
             html += buildTypeTable('Degree students', '', degreeStudents, totalDegree, 
                 { heading: 'var(--ink)', bg: 'var(--wash)' });
             html += buildTypeTable('Non-degree students', '', nonDegreeStudents, totalNonDegree, 
@@ -5786,7 +5938,7 @@ function generatePeerDashboard(analytics, totalRecords) {
 
         // EVENT LISTENERS
         document.addEventListener('DOMContentLoaded', function() {
-            ['main', 'advisor', 'faculty', 'peer', 'ir'].forEach(type => {
+            ['main', 'irExport', 'advisor', 'faculty', 'peer', 'ir'].forEach(type => {
                 const input = document.getElementById(type + 'File');
                 if (input) {
                     input.addEventListener('change', (e) => handleFileUpload(e, type));
@@ -5808,13 +5960,16 @@ function generatePeerDashboard(analytics, totalRecords) {
 
 // v4.2: a student qualifies for the "IR + Advised" export when they are on the IR
 // Student List OR have at least one named Professional Advisor. The Health
-// Sciences placeholder is not an advisor.
+// Sciences placeholder is not an advisor, and (v4.6) neither is a Paramedic advisor.
 function isIrOrAdvised(record) {
     const sid = (record[CONSTANTS.COLUMNS.STUDENT_ID] ?? '').toString().trim();
     if (sid && appState.irStudentIds && appState.irStudentIds.has(sid)) return true;
+    // v4.6: Paramedic is outside the regular advising model. Advisor and office
+    // lists are positional, so drop the advisor at any index whose office is Paramedic.
+    const offices = String(record[CONSTANTS.COLUMNS.ADVISING_OFFICE] || '').split(';').map(o => o.trim());
     const advisors = String(record[CONSTANTS.COLUMNS.PROFESSIONAL_ADVISOR] || '')
         .split(';').map(a => a.trim())
-        .filter(a => a && a !== CONSTANTS.PLACEHOLDERS.ADVISOR);
+        .filter((a, i) => a && a !== CONSTANTS.PLACEHOLDERS.ADVISOR && offices[i] !== 'Paramedic');
     return advisors.length > 0;
 }
 function countIrAdvised() {
@@ -5881,6 +6036,7 @@ function exportProcessedData(mode) {
         const desiredOrder = [];
         pushIfPresent(desiredOrder, 'Semester');                           // Semester (selected at processing time)
         pushIfPresent(desiredOrder, 'File Date');                          // File Date (entered in the confirm dialog, v4.1)
+        pushIfPresent(desiredOrder, 'Source');                             // Source: Both / Enrollment only / IR only (v4.6)
         pushIfPresent(desiredOrder, {const:'STUDENT_ID'});                 // Student ID
         pushIfPresent(desiredOrder, 'Name');                               // Name
         pushIfPresent(desiredOrder, 'Student List');                       // Student List
